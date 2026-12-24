@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RunCat Neo — 黄金小人冲刺</title>
+<style>
+  :root{
+    --bg:#08090f; --panel:#12141f; --line:#232838;
+    --gold:#ffc93c; --gold-hi:#fff6d6; --gold-dim:#a97c1c;
+    --txt:#e8eaf2; --txt-dim:#8b91a6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--txt); overflow:hidden;
+    font-family:"SF Mono",Menlo,Consolas,"PingFang SC","Microsoft YaHei",monospace;
+    -webkit-font-smoothing:antialiased;
+  }
+  #stage{position:fixed;inset:0;display:block}
+
+  /* ---- HUD ---- */
+  .hud{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;
+       gap:16px;padding:14px 18px;pointer-events:none;
+       background:linear-gradient(180deg,rgba(8,9,15,.92),rgba(8,9,15,0));}
+  .brand{display:flex;align-items:baseline;gap:9px}
+  .brand b{font-size:17px;letter-spacing:.06em;color:var(--gold)}
+  .brand span{font-size:11px;color:var(--txt-dim);letter-spacing:.14em}
+  .stats{margin-left:auto;display:flex;gap:22px;align-items:center}
+  .stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+  .stat label{font-size:9px;color:var(--txt-dim);letter-spacing:.16em}
+  .stat output{font-size:16px;color:var(--gold-hi);font-variant-numeric:tabular-nums}
+
+  /* ---- 控制面板 ---- */
+  .panel{position:fixed;left:18px;bottom:18px;width:232px;padding:16px;
+         background:rgba(18,20,31,.9);border:1px solid var(--line);border-radius:12px;
+         backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+  .panel h3{font-size:10px;color:var(--txt-dim);letter-spacing:.2em;
+            margin:0 0 12px;font-weight:500}
+  .row{display:flex;align-items:center;gap:10px;margin-bottom:11px}
+  .row:last-child{margin-bottom:0}
+  .row label{font-size:11px;color:var(--txt-dim);width:44px;flex:none}
+  input[type=range]{flex:1;-webkit-appearance:none;appearance:none;height:3px;
+    background:var(--line);border-radius:2px;outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;
+    border-radius:50%;background:var(--gold);cursor:pointer;
+    box-shadow:0 0 0 3px rgba(255,201,60,.18)}
+  .val{font-size:11px;color:var(--gold);width:38px;text-align:right;
+       font-variant-numeric:tabular-nums}
+  .btns{display:flex;gap:8px;flex-wrap:wrap}
+  button{flex:1;min-width:66px;padding:8px 10px;font:inherit;font-size:11px;
+    color:var(--txt);background:#1c1f2d;border:1px solid var(--line);border-radius:7px;
+    cursor:pointer;transition:.15s}
+  button:hover{background:#252a3c;border-color:var(--gold-dim);color:var(--gold-hi)}
+  button.on{background:rgba(255,201,60,.14);border-color:var(--gold);color:var(--gold)}
+  .hint{position:fixed;right:18px;bottom:18px;font-size:10px;color:#4c5266;
+         letter-spacing:.1em;text-align:right;line-height:1.9}
+
+  /* ---- 精灵表预览 ---- */
+  #sheet{position:fixed;left:18px;top:64px;padding:10px;background:rgba(18,20,31,.86);
+    border:1px solid var(--line);border-radius:10px;display:none}
+  #sheet.on{display:block}
+  #sheet canvas{image-rendering:pixelated;display:block}
+  #sheet .cap{font-size:9px;color:var(--txt-dim);letter-spacing:.16em;margin-top:8px;
+    text-align:center}
+  @media(max-width:720px){.panel{width:calc(100% - 36px)}.stats{gap:12px}.hint{display:none}}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud">
+  <div class="brand"><b>RunCat&nbsp;Neo</b><span>GOLD SPRINTER</span></div>
+  <div class="stats">
+    <div class="stat"><label>DISTANCE</label><output id="oDist">0 m</output></div>
+    <div class="stat"><label>FPS</label><output id="oFps">60</output></div>
+    <div class="stat"><label>SPEED</label><output id="oSpeed">1.0×</output></div>
+  </div>
+</div>
+
+<div class="panel">
+  <h3>CONTROL</h3>
+  <div class="row"><label>速度</label><input type="range" id="rSpeed" min="0.3" max="3" step="0.1" value="1"><span class="val" id="vSpeed">1.0×</span></div>
+  <div class="row"><label>缩放</label><input type="range" id="rScale" min="2" max="10" step="1" value="5"><span class="val" id="vScale">5×</span></div>
+  <div class="row"><label>背景</label><input type="range" id="rPar" min="0" max="100" step="1" value="60"><span class="val" id="vPar">60%</span></div>
+  <div class="btns">
+    <button id="bPause">暂停</button>
+    <button id="bTrail">残影</button>
+    <button id="bSheet">帧表</button>
+  </div>
+</div>
+
+<div class="hint">SPACE 暂停 · S 帧表 · R 复位<br>黄金小人 · 永不停止</div>
+
+<div id="sheet"><canvas id="sheetCanvas"></canvas><div class="cap">SPRITE SHEET · 8 FRAMES</div></div>
+
+<script src="runner.js"></script>
+<script>
+(function(){
+'use strict';
+
+/* ---------- 帧预渲染 ---------- */
+const PIX = window.RunCatPixel;
+const frames = PIX.buildFrames();
+const sheetFrames = frames.map(f => {
+  const c = document.createElement('canvas');
+  c.width = f.w; c.height = f.h;
+  c.getContext('2d').putImageData(PIX.frameToImageData(f), 0, 0);
+  return c;
+});
+
+/* ---------- 状态 ---------- */
+const S = {
+  speed: 1, scale: 5, par: 0.6,
+  paused: false, trail: false, showSheet: false,
+  t: 0, dist: 0, fps: 60
+};
+
+/* ---------- 主画布 ---------- */
+const cv = document.getElementById('stage');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, dpr = 1;
+
+function resize(){
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.imageSmoothingEnabled = false;
+}
+resize();
+window.addEventListener('resize', resize);
+
+/* ---------- 背景：视差城市剪影 ---------- */
+const BUILDINGS = [];
+(function seedCity(){
+  let x = -80;
+  while (x < 4000) {
+    const w = 40 + Math.random() * 70;
+    BUILDINGS.push({
+      x, w, h: 60 + Math.random() * 150,
+      win: Math.random() > 0.4
+    });
+    x += w + 8 + Math.random() * 26;
+  }
+})();
+
+function drawCity(off, alpha, yBase, color){
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  for (const b of BUILDINGS) {
+    let bx = b.x - (off % 4000);
+    if (bx > W) bx -= 4000;
+    if (bx + b.w < 0) continue;
+    ctx.fillRect(bx, yBase - b.h, b.w, b.h);
+    /* 窗 */
+    if (b.win) {
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.5;
+      ctx.fillStyle = '#ffc93c';
+      for (let wy = yBase - b.h + 12; wy < yBase - 14; wy += 18) {
+        for (let wx = bx + 8; wx < bx + b.w - 8; wx += 16) {
+          if (((wx + wy) | 0) % 3 === 0) ctx.fillRect(wx, wy, 5, 7);
+        }
+      }
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+function drawBackground(off){
+  /* 天空 */
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0a0c18');
+  g.addColorStop(0.55, '#141a30');
+  g.addColorStop(1, '#1d2338');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  /* 星 */
+  ctx.save();
+  ctx.globalAlpha = 0.55;
+  ctx.fillStyle = '#7f88ad';
+  for (let i = 0; i < 90; i++) {
+    const sx = ((i * 137.5) % W) - (off * 0.03 % W);
+    const sy = ((i * 71.3) % (H * 0.55));
+    const a = 0.3 + 0.7 * Math.abs(Math.sin(off * 0.02 + i));
+    ctx.globalAlpha = a * 0.55;
+    ctx.fillRect(sx < 0 ? sx + W : sx, sy, 2, 2);
+  }
+  ctx.restore();
+
+  const groundY = H - 60;
+  /* 远景楼群 */
+  drawCity(off * 0.12, 0.5 * S.par, groundY, '#151a2c');
+  /* 近景楼群 */
+  drawCity(off * 0.32, 0.8 * S.par, groundY + 6, '#0f1322');
+
+  /* 地面 */
+  ctx.fillStyle = '#080a11';
+  ctx.fillRect(0, groundY, W, H - groundY);
+  ctx.strokeStyle = 'rgba(255,201,60,.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, groundY + .5); ctx.lineTo(W, groundY + .5); ctx.stroke();
+
+  /* 地面跑道虚线 */
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,201,60,.22)';
+  ctx.lineWidth = 2;
+  const dash = 26, gap = 22;
+  const start = -(off % (dash + gap));
+  ctx.beginPath();
+  for (let x = start; x < W + dash; x += dash + gap) {
+    ctx.moveTo(x, groundY + 26); ctx.lineTo(x + dash, groundY + 26);
+  }
+  ctx.stroke();
+  ctx.restore();
+  return groundY;
+}
+
+/* ---------- 速度线 ---------- */
+function drawSpeedLines(off, cx, cy){
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,209,90,.5)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 9; i++) {
+    const y = cy - 26 + i * 6.5;
+    const len = 30 + ((i * 37) % 70);
+    const sp = 260 + ((i * 53) % 190);
+    const x = cx - 34 - ((off * sp / 60 + i * 90) % 260);
+    ctx.globalAlpha = 0.18 + (i % 3) * 0.13;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - len, y); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* ---------- 角色 ---------- */
+/* 帧索引必须是 [0, FRAMES) 内的整数：负数/NaN 会让 sheetFrames[idx] 为 undefined */
+function frameIndex(t){
+  var i = Math.floor(t * 12) % PIX.FRAMES;
+  return ((i % PIX.FRAMES) + PIX.FRAMES) % PIX.FRAMES;
+}
+
+/* 角色横向位置：避开左下角控制面板；宠物模式下靠左，贴近屏幕边缘 */
+function runnerX(){
+  if (PET) return Math.max(120, W * 0.12);
+  return Math.max(W * 0.34, 300);
+}
+
+function drawRunner(groundY, off, alpha){
+  const idx = frameIndex(S.t);
+  const sc = S.scale;
+  const f = sheetFrames[idx];
+  const drawX = runnerX() - (PIX.SW * sc) / 2;
+  const drawY = groundY - PIX.GROUND_Y * sc;
+  ctx.save();
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  ctx.drawImage(f, Math.round(drawX), Math.round(drawY), PIX.SW * sc, PIX.SH * sc);
+  ctx.restore();
+  return { x: runnerX(), y: groundY };
+}
+
+/* ---------- 桌面宠物模式：透明背景 + 底部跑道 ---------- */
+function drawPetScene(off){
+  const groundY = H - 26;
+  /* 跑道线 */
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,201,60,.30)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, groundY + .5); ctx.lineTo(W, groundY + .5); ctx.stroke();
+  /* 滚动虚线 */
+  ctx.strokeStyle = 'rgba(255,201,60,.20)';
+  ctx.lineWidth = 2;
+  const dash = 24, gap = 20, start = -(off % (dash + gap));
+  ctx.beginPath();
+  for (let x = start; x < W + dash; x += dash + gap) {
+    ctx.moveTo(x, groundY + 11); ctx.lineTo(x + dash, groundY + 11);
+  }
+  ctx.stroke();
+  ctx.restore();
+  return groundY;
+}
+
+/* ---------- 主循环 ---------- */
+let last = performance.now(), fpsAcc = 0, fpsN = 0;
+function loop(now){
+  /* dt 必须非负：某些环境下 rAF 时间戳可能早于 last，导致 S.t 变负 */
+  var dt = (now - last) / 1000;
+  if (!(dt > 0)) dt = 0;
+  if (dt > 0.05) dt = 0.05;
+  last = now;
+
+  fpsAcc += 1 / Math.max(dt, 0.0001); fpsN++;
+  if (fpsN >= 20) { S.fps = Math.round(fpsAcc / fpsN); fpsAcc = 0; fpsN = 0; }
+
+  if (!S.paused) {
+    S.t += dt;
+    S.dist += dt * 220 * S.speed;
+  }
+
+  const off = S.dist * 1.6;
+  if (PET) {
+    ctx.clearRect(0, 0, W, H);
+    const groundY = drawPetScene(off);
+    const pos = drawRunner(groundY, off);
+    drawSpeedLines(off, pos.x, pos.y);
+    requestAnimationFrame(loop);
+    return;
+  }
+
+  const groundY = drawBackground(off);
+  const pos = drawRunner(groundY, off);
+
+  /* 残影 */
+  if (S.trail) {
+    const base = Math.floor(S.t * 12);
+    for (let i = 4; i >= 1; i--) {
+      const idx = frameIndex((base - i * 2) / 12);
+      const sc = S.scale;
+      const f = sheetFrames[idx];
+      ctx.save();
+      ctx.globalAlpha = 0.07 * (5 - i);
+      ctx.drawImage(f, Math.round(runnerX() - (PIX.SW * sc) / 2 - i * 9),
+                    Math.round(groundY - PIX.GROUND_Y * sc), PIX.SW * sc, PIX.SH * sc);
+      ctx.restore();
+    }
+  }
+
+  drawSpeedLines(off, pos.x, pos.y);
+
+  /* 地面投影 */
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,.45)';
+  ctx.beginPath();
+  ctx.ellipse(pos.x, groundY + 3, 26 * S.scale * 0.4, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  /* 更新 HUD */
+  document.getElementById('oDist').textContent = Math.floor(S.dist) + ' m';
+  document.getElementById('oFps').textContent = S.fps;
+  document.getElementById('oSpeed').textContent = S.speed.toFixed(1) + '×';
+
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------- 帧表预览 ---------- */
+const sheet = document.getElementById('sheet');
+const sheetCv = document.getElementById('sheetCanvas');
+function renderSheet(){
+  const z = 3, pad = 2;
+  sheetCv.width = PIX.SW * z * PIX.FRAMES + pad * (PIX.FRAMES - 1);
+  sheetCv.height = PIX.SH * z;
+  const c = sheetCv.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.clearRect(0, 0, sheetCv.width, sheetCv.height);
+  sheetFrames.forEach((f, i) => {
+    c.drawImage(f, i * (PIX.SW * z + pad), 0, PIX.SW * z, PIX.SH * z);
+  });
+}
+renderSheet();
+
+/* ---------- 控件 ---------- */
+function bindRange(id, vid, key, fmt){
+  const r = document.getElementById(id), v = document.getElementById(vid);
+  r.addEventListener('input', () => {
+    S[key] = parseFloat(r.value);
+    v.textContent = fmt(S[key]);
+  });
+}
+bindRange('rSpeed', 'vSpeed', 'speed', x => x.toFixed(1) + '×');
+bindRange('rScale', 'vScale', 'scale', x => x + '×');
+bindRange('rPar', 'vPar', 'par', x => x + '%');
+document.getElementById('rPar').value = 60;
+S.par = 0.6;
+
+/* ---------- 桌面宠物模式 (?pet=1) ---------- */
+const PET = new URLSearchParams(location.search).get('pet') === '1';
+if (PET) {
+  /* 桌面版：透明背景，角色在底部跑道上，无 HUD / 面板 */
+  document.querySelector('.hud').style.display = 'none';
+  document.querySelector('.panel').style.display = 'none';
+  document.querySelector('.hint').style.display = 'none';
+  document.getElementById('sheet').style.display = 'none';
+  document.body.style.background = 'transparent';
+  S.scale = 4;
+  S.trail = true;
+}
+
+/* 供桌面版 Swift 调用（不重载页面，冲刺不中断） */
+window.RunCatControl = {
+  setSpeed: v => { S.speed = v; },
+  setScale: v => { S.scale = v; },
+  setTrail: v => { S.trail = v; },
+  setPaused: v => { S.paused = v; }
+};
+
+const bPause = document.getElementById('bPause');
+bPause.addEventListener('click', () => {
+  S.paused = !S.paused;
+  bPause.textContent = S.paused ? '继续' : '暂停';
+  bPause.classList.toggle('on', S.paused);
+});
+const bTrail = document.getElementById('bTrail');
+bTrail.addEventListener('click', () => {
+  S.trail = !S.trail;
+  bTrail.classList.toggle('on', S.trail);
+});
+const bSheet = document.getElementById('bSheet');
+bSheet.addEventListener('click', () => {
+  S.showSheet = !S.showSheet;
+  sheet.classList.toggle('on', S.showSheet);
+  bSheet.classList.toggle('on', S.showSheet);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); bPause.click(); }
+  else if (e.key === 's' || e.key === 'S') bSheet.click();
+  else if (e.key === 'r' || e.key === 'R') { S.dist = 0; S.t = 0; }
+});
+})();
+</script>
+</body>
+</html>
